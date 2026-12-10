@@ -2,6 +2,7 @@ import * as React from 'react';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import Box from '@mui/material/Box';
@@ -25,6 +26,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { alpha, useTheme } from '@mui/material/styles';
@@ -36,6 +38,7 @@ import useNotifications from './hooks/useNotifications/useNotifications';
 import {
   activities,
   compareHours,
+  DAILY_LIMIT,
   DAILY_REFERENCE,
   formatHours,
   formatLocalDate,
@@ -371,6 +374,43 @@ export default function TimeTrackerApp() {
     }
   };
 
+  const cloneToNextDay = (sourceEntries: TimeEntry[]) => {
+    if (sourceEntries.length === 0) {
+      return;
+    }
+    const sourceDate = sourceEntries[0].date;
+    const targetDay = dayjs(sourceDate).add(1, 'day');
+    const targetDate = formatLocalDate(targetDay);
+    const copies = sourceEntries.map((entry) => ({ ...entry, id: newEntryId(), date: targetDate }));
+    const targetTotal = sumHours([
+      ...entries.filter((entry) => entry.date === targetDate).map((entry) => entry.hours),
+      ...copies.map((entry) => entry.hours),
+    ]);
+    if (compareHours(targetTotal, DAILY_LIMIT) > 0) {
+      notifications.show(
+        `Could not copy: ${targetDay.format('DD/MM/YYYY')} would exceed the 24 h daily maximum.`,
+        { severity: 'error' },
+      );
+      return;
+    }
+    const nextEntries = [...entries, ...copies];
+    try {
+      persistEntries(nextEntries);
+    } catch (error) {
+      notifications.show(
+        `Could not copy. ${error instanceof Error ? error.message : 'Browser storage is unavailable.'}`,
+        { severity: 'error' },
+      );
+      return;
+    }
+    setEntries(nextEntries);
+    const count = copies.length === 1 ? '1 entry' : `${copies.length} entries`;
+    notifications.show(`Copied ${count} to ${targetDay.format('DD/MM/YYYY')}.`, {
+      severity: 'success',
+      autoHideDuration: 3000,
+    });
+  };
+
   const removeEntry = () => {
     if (!deleteTarget) {
       return;
@@ -570,6 +610,7 @@ export default function TimeTrackerApp() {
               onSave={saveEntry}
               onEdit={(entry) => setEntryDialog({ entry, draft: { ...entry } })}
               onDelete={setDeleteTarget}
+              onClone={cloneToNextDay}
             />
           ) : (
           <Stack spacing={1.5}>
@@ -605,18 +646,33 @@ export default function TimeTrackerApp() {
                       }}
                     >
                       <Box>
-                        <Typography
-                          variant="h6"
-                          component="h2"
-                          id={`day-${dateKey}`}
-                          aria-current={isToday ? 'date' : undefined}
-                          tabIndex={-1}
-                          ref={(element: HTMLElement | null) => {
-                            headings.current[dateKey] = element;
-                          }}
-                        >
-                          {date.format('dddd, MMMM D')}
-                        </Typography>
+                        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                          <Typography
+                            variant="h6"
+                            component="h2"
+                            id={`day-${dateKey}`}
+                            aria-current={isToday ? 'date' : undefined}
+                            tabIndex={-1}
+                            ref={(element: HTMLElement | null) => {
+                              headings.current[dateKey] = element;
+                            }}
+                          >
+                            {date.format('dddd, MMMM D')}
+                          </Typography>
+                          <Tooltip title="Copy day to next day">
+                            <span>
+                              <IconButton
+                                size="small"
+                                aria-label={`Copy ${dateKey} to next day`}
+                                disabled={dateEntries.length === 0}
+                                onClick={() => cloneToNextDay(dateEntries)}
+                                sx={{ width: 28, height: 28, border: 0, bgcolor: 'transparent' }}
+                              >
+                                <ContentCopyIcon sx={{ fontSize: 16 }} />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
+                        </Stack>
                         <DailyHours date={date} total={total} />
                       </Box>
                       <Stack
@@ -682,6 +738,18 @@ export default function TimeTrackerApp() {
                                 </Typography>
                               </Box>
                               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                                <Tooltip title="Copy to next day">
+                                  <span>
+                                    <IconButton
+                                      size="small"
+                                      aria-label={`Copy ${entry.hours} hours, ${entry.activity}: ${projectLabel(entry.projectId)}, ${dateKey} to next day`}
+                                      onClick={() => cloneToNextDay([entry])}
+                                      sx={{ width: 28, height: 28, border: 0, bgcolor: 'transparent' }}
+                                    >
+                                      <ContentCopyIcon sx={{ fontSize: 16 }} />
+                                    </IconButton>
+                                  </span>
+                                </Tooltip>
                                 <Button
                                   size="small"
                                   startIcon={<EditOutlinedIcon />}

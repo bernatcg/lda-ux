@@ -1,5 +1,6 @@
 import * as React from 'react';
 import AddIcon from '@mui/icons-material/Add';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineRounded';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -15,6 +16,7 @@ import TableFooter from '@mui/material/TableFooter';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { alpha, type Theme } from '@mui/material/styles';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -38,7 +40,17 @@ interface WeeklyGridProps {
   onSave: (entry: TimeEntry) => Promise<void>;
   onEdit: (entry: TimeEntry) => void;
   onDelete: (entry: TimeEntry) => void;
+  onClone: (entries: TimeEntry[]) => void;
 }
+
+const smallIconButton = {
+  width: 24,
+  height: 24,
+  minWidth: 0,
+  p: 0,
+  border: 0,
+  bgcolor: 'transparent',
+} as const;
 
 function NewCellEntry({
   date,
@@ -152,7 +164,7 @@ function NewCellEntry({
   );
 }
 
-export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete }: WeeklyGridProps) {
+export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, onClone }: WeeklyGridProps) {
   const todayKey = formatLocalDate(dayjs());
   const columnBackground = (theme: Theme, date: Dayjs, belowReference = false) => {
     if (formatLocalDate(date) === todayKey) {
@@ -217,7 +229,22 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete }: 
                     bgcolor: (theme) => columnBackground(theme, date, belowReference),
                   }}
                 >
-                  <Typography sx={{ fontWeight: 600 }}>{date.format('ddd')}</Typography>
+                  <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Typography sx={{ fontWeight: 600 }}>{date.format('ddd')}</Typography>
+                    <Tooltip title="Copy day to next day">
+                      <span>
+                        <IconButton
+                          size="small"
+                          aria-label={`Copy ${dateKey} to next day`}
+                          disabled={!entries.some((entry) => entry.date === dateKey)}
+                          onClick={() => onClone(entries.filter((entry) => entry.date === dateKey))}
+                          sx={smallIconButton}
+                        >
+                          <ContentCopyIcon sx={{ fontSize: 15 }} />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  </Stack>
                   <Typography variant="caption" color="text.secondary">{date.format('MMM D')}</Typography>
                   <DailyHours date={date} total={total} />
                 </TableCell>
@@ -246,27 +273,34 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete }: 
                               fullWidth
                               onClick={() => onEdit(entry)}
                               aria-label={`Edit ${entry.hours} hours, ${entry.activity}: ${project.name}, ${dateKey}`}
-                              sx={{ flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', pl: 1, pr: 3.5 }}
+                              sx={{ flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', pl: 1, pr: 6.5 }}
                             >
                               <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>{formatHours(entry.hours)} h</Typography>
                               <Typography component="span" variant="caption">{entry.activity}</Typography>
                               {entry.comment && <Typography component="span" variant="caption" color="text.secondary">{entry.comment}</Typography>}
                             </Button>
+                            <Tooltip title="Copy to next day">
+                              <span style={{ position: 'absolute', top: 4, right: 30 }}>
+                                <IconButton
+                                  size="small"
+                                  aria-label={`Copy ${entry.hours} hours, ${entry.activity}: ${project.name}, ${dateKey} to next day`}
+                                  onClick={() => onClone([entry])}
+                                  sx={smallIconButton}
+                                >
+                                  <ContentCopyIcon sx={{ fontSize: 15 }} />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
                             <IconButton
                               size="small"
                               color="error"
                               aria-label={`Delete ${entry.hours} hours, ${entry.activity}: ${project.name}, ${dateKey}`}
                               onClick={() => onDelete(entry)}
                               sx={{
+                                ...smallIconButton,
                                 position: 'absolute',
                                 top: 4,
                                 right: 4,
-                                width: 24,
-                                height: 24,
-                                minWidth: 0,
-                                p: 0,
-                                border: 0,
-                                bgcolor: 'transparent',
                               }}
                             >
                               <DeleteOutlineIcon sx={{ fontSize: 16 }} />

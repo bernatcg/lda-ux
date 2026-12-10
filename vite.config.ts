@@ -5,4 +5,10 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   base: '/lda-ux/',
+  server: {
+    port: 5190,
+  },
+  preview: {
+    port: 5190,
+  },
 });

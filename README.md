@@ -12,6 +12,10 @@ Monday–Sunday columns. The grid uses the full available width and scrolls
 horizontally when the columns do not fit, keeping project labels pinned on the left.
 Use **Hide weekends** / **Show weekends** to toggle Saturday and Sunday columns;
 the choice is remembered in this browser.
+Use the small copy icons to clone a whole day (in the day header) or a single entry
+to the next calendar day, in both the week grid and the day list. Copies keep
+project, activity, hours, and comment (including entries on inactive projects),
+and a copy that would push the next day over 24 h is rejected.
 Choose **Add time** in a cell to enter hours and an activity,
 then **Save** (or press Enter). The activity defaults to the most recent earlier
 entry for that project, including previous weeks; hours are never copied. If that
@@ -22,8 +26,9 @@ reference. **Day list** restores the original layout, which is always used on
 mobile and tablet.
 
 Every day shows its entered hours in both views, with the remaining weekday
-hours in parentheses: `5h (-3.4)`. At or above the 8.4-hour reference, only the
-entered hours are shown (`8.4h`); weekends always show entered hours only.
+hours in parentheses: `5h (-3.4)`. At exactly the 8.4-hour reference, only the
+entered hours are shown (`8.4h`); above it, the surplus is added (`8.7h (+0.3)`).
+Weekends always show entered hours only.
 Counters retain exact decimal precision so small shortfalls are not rounded to zero.
 Today's whole grid column (and its day-list card) has a tinted background, and
 weekdays below reference are highlighted.
