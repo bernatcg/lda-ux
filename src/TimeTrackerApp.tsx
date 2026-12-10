@@ -39,7 +39,6 @@ import {
   activities,
   compareHours,
   DAILY_LIMIT,
-  DAILY_REFERENCE,
   formatHours,
   formatLocalDate,
   getDailyShortfall,
@@ -289,6 +288,34 @@ export default function TimeTrackerApp() {
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const [desktopView, setDesktopView] = React.useState('week');
   const showWeeklyGrid = isDesktop && desktopView === 'week';
+  const [compactHeader, setCompactHeader] = React.useState(false);
+  const [pageMinHeight, setPageMinHeight] = React.useState<number | undefined>(undefined);
+  const summaryRef = React.useRef<HTMLDivElement | null>(null);
+  const headerRef = React.useRef<HTMLElement | null>(null);
+
+  React.useEffect(() => {
+    const update = () => {
+      const summary = summaryRef.current;
+      const header = headerRef.current;
+      if (!summary || !header) {
+        return;
+      }
+      // The sticky summary's natural top is just below the title header. Measuring from the
+      // header keeps the threshold stable while the summary itself shrinks and sticks.
+      const gap = parseFloat(getComputedStyle(summary).marginTop) || 0;
+      const naturalTop = header.getBoundingClientRect().bottom + gap;
+      setCompactHeader(naturalTop < 0);
+      // Keep short pages tall enough to scroll past that point in either state.
+      setPageMinHeight(Math.ceil(naturalTop + window.scrollY + window.innerHeight + 2));
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [loading, loadError]);
   const [showWeekends, setShowWeekends] = React.useState(() => {
     try {
       return window.localStorage.getItem(SHOW_WEEKENDS_KEY) !== 'false';
@@ -330,12 +357,11 @@ export default function TimeTrackerApp() {
   const weekdayTotal = sumHours(weekdayEntries.map((entry) => entry.hours));
   const missingHours = sumHours(
     days.slice(0, 5).map((date) => {
+      const dateKey = formatLocalDate(date);
       const total = sumHours(
-        entries.filter((entry) => entry.date === formatLocalDate(date)).map((entry) => entry.hours),
+        entries.filter((entry) => entry.date === dateKey).map((entry) => entry.hours),
       );
-      return compareHours(total, DAILY_REFERENCE) < 0
-        ? subtractHours(DAILY_REFERENCE, total)
-        : '0';
+      return getDailyShortfall(date, total);
     }),
   );
   const hasWeekEntries = weekEntries.length > 0;
@@ -470,9 +496,13 @@ export default function TimeTrackerApp() {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <Container maxWidth={showWeeklyGrid ? false : 'md'} sx={{ py: { xs: 2, sm: 4 } }}>
+      <Container
+        maxWidth={showWeeklyGrid ? false : 'md'}
+        sx={{ py: { xs: 2, sm: 4 }, minHeight: pageMinHeight, overflowAnchor: 'none' }}
+      >
         <Stack spacing={3}>
           <Box
+            ref={headerRef}
             component="header"
             sx={{
               display: 'flex',
@@ -491,7 +521,69 @@ export default function TimeTrackerApp() {
             <ColorModeIconDropdown />
           </Box>
 
-          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+          <Paper
+            ref={summaryRef}
+            variant="outlined"
+            sx={{
+              position: 'sticky',
+              top: 0,
+              zIndex: 'appBar',
+              ...(compactHeader
+                ? {
+                    mx: { xs: -2, sm: -3 },
+                    px: { xs: 2, sm: 3 },
+                    py: 1,
+                    borderRadius: 0,
+                    borderWidth: '0 0 1px 0',
+                    bgcolor: 'background.default',
+                    boxShadow: 3,
+                  }
+                : { p: { xs: 2, sm: 3 } }),
+            }}
+          >
+            {compactHeader ? (
+            <Stack
+              direction="row"
+              useFlexGap
+              sx={{ alignItems: 'center', flexWrap: 'wrap', columnGap: 2.5, rowGap: 1 }}
+            >
+              <Box sx={{ mr: 'auto' }}>
+                <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
+                  Week of {weekStart.format('DD/MM/YYYY')}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {formatRange(weekStart, weekEnd)}
+                </Typography>
+              </Box>
+              <Typography variant="body2">
+                <Box component="span" sx={{ fontWeight: 700 }}>{formatHours(missingHours)} h</Box>{' '}
+                <Box component="span" sx={{ color: 'text.secondary' }}>missing</Box>
+              </Typography>
+              <Typography variant="body2">
+                <Box component="span" sx={{ fontWeight: 700 }}>{formatHours(weekdayTotal)}</Box>{' '}
+                <Box component="span" sx={{ color: 'text.secondary' }}>of 42 h</Box>
+              </Typography>
+              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                <IconButton size="small" aria-label="Previous week" onClick={() => changeWeek(-1)}>
+                  <ArrowBackIosNewIcon sx={{ fontSize: 14 }} />
+                </IconButton>
+                <Button size="small" variant="outlined" onClick={() => setWeekStart(getMonday(dayjs()))}>
+                  This week
+                </Button>
+                <IconButton size="small" aria-label="Next week" onClick={() => changeWeek(1)}>
+                  <ArrowForwardIosIcon sx={{ fontSize: 14 }} />
+                </IconButton>
+              </Stack>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => openNewEntry(dayjs())}
+              >
+                Log today
+              </Button>
+            </Stack>
+            ) : (
             <Stack spacing={2}>
               <Stack
                 direction={{ xs: 'column', sm: 'row' }}
@@ -565,6 +657,7 @@ export default function TimeTrackerApp() {
                 </Button>
               </Box>
             </Stack>
+            )}
           </Paper>
 
           {isDesktop && (

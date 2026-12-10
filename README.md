@@ -10,6 +10,10 @@ headers (`Dec 9`) and day-list headings (`Monday, December 7`).
 On desktop (900 px and wider), the default week grid shows every project and
 Monday–Sunday columns. The grid uses the full available width and scrolls
 horizontally when the columns do not fit, keeping project labels pinned on the left.
+When the week summary starts scrolling out of view, it is replaced by a compact bar
+pinned to the top with the week, missing and weekday totals, week navigation, and
+**Log today**. Hours still missing is 42 h minus the weekday total, so every hour
+change updates the summary.
 Use **Hide weekends** / **Show weekends** to toggle Saturday and Sunday columns;
 the choice is remembered in this browser.
 Use the small copy icons to clone a whole day (in the day header) or a single entry
