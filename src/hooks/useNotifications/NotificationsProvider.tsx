@@ -153,9 +153,10 @@ export default function NotificationsProvider(props: NotificationsProviderProps)
         // deduplicate by key
         return prev;
       }
+      // The latest message replaces the current one so feedback (and its Undo) shows immediately.
       return {
         ...prev,
-        queue: [...prev.queue, { message, options, notificationKey, open: true }],
+        queue: [{ message, options, notificationKey, open: true }],
       };
     });
     return notificationKey;

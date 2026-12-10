@@ -13,9 +13,9 @@ import Container from '@mui/material/Container';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
-import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControl from '@mui/material/FormControl';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
 import InputLabel from '@mui/material/InputLabel';
@@ -23,6 +23,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Select from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
@@ -41,7 +42,9 @@ import {
   DAILY_LIMIT,
   formatHours,
   formatLocalDate,
+  getCarriedActivity,
   getDailyShortfall,
+  getLastActiveProjectId,
   getMonday,
   loadEntries,
   normalizeHours,
@@ -85,6 +88,7 @@ interface EntryDialogProps {
   entries: TimeEntry[];
   onClose: () => void;
   onSave: (entry: TimeEntry) => Promise<void>;
+  onDelete: (entry: TimeEntry) => void;
 }
 
 function EntryDialog({
@@ -94,6 +98,7 @@ function EntryDialog({
   entries,
   onClose,
   onSave,
+  onDelete,
 }: EntryDialogProps) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
@@ -196,7 +201,14 @@ function EntryDialog({
                 inputRef={(element: HTMLElement | null) => {
                   fieldRefs.current.projectId = element;
                 }}
-                onChange={(event) => changeDraft('projectId', event.target.value)}
+                onChange={(event) => {
+                  const projectId = event.target.value;
+                  const carriedBefore = getCarriedActivity(entries, draft.date, draft.projectId);
+                  changeDraft('projectId', projectId);
+                  if (!entry && (!draft.activity || draft.activity === carriedBefore)) {
+                    changeDraft('activity', getCarriedActivity(entries, draft.date, projectId));
+                  }
+                }}
               >
                 {projects
                   .filter((project) => project.active || project.id === entry?.projectId)
@@ -235,6 +247,8 @@ function EntryDialog({
               type="text"
               value={draft.hours}
               onChange={(event) => changeDraft('hours', event.target.value)}
+              autoFocus={!entry}
+              onFocus={(event) => event.target.select()}
               slotProps={{ htmlInput: { inputMode: 'decimal' } }}
               inputRef={(element: HTMLElement | null) => {
                 fieldRefs.current.hours = element;
@@ -258,6 +272,18 @@ function EntryDialog({
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2, flexWrap: 'wrap' }}>
+          {entry && (
+            <Button
+              type="button"
+              color="error"
+              startIcon={<DeleteOutlineIcon />}
+              onClick={() => onDelete(entry)}
+              disabled={saving}
+              sx={{ mr: 'auto' }}
+            >
+              Delete
+            </Button>
+          )}
           <Button type="button" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
@@ -280,11 +306,12 @@ export default function TimeTrackerApp() {
     entry: TimeEntry | null;
     draft: EntryDraft;
   } | null>(null);
-  const [deleteTarget, setDeleteTarget] = React.useState<TimeEntry | null>(null);
+  const entriesRef = React.useRef(entries);
+  const dayCards = React.useRef<Record<string, HTMLElement | null>>({});
+  entriesRef.current = entries;
   const headings = React.useRef<Record<string, HTMLElement | null>>({});
   const notifications = useNotifications();
   const theme = useTheme();
-  const isSmallScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const [desktopView, setDesktopView] = React.useState('week');
   const showWeeklyGrid = isDesktop && desktopView === 'week';
@@ -366,10 +393,71 @@ export default function TimeTrackerApp() {
   );
   const hasWeekEntries = weekEntries.length > 0;
 
-  const openNewEntry = (date: Dayjs, hours = '') => {
+  const commitEntries = (nextEntries: TimeEntry[], failureMessage: string) => {
+    try {
+      persistEntries(nextEntries);
+    } catch (error) {
+      notifications.show(
+        `${failureMessage} ${error instanceof Error ? error.message : 'Browser storage is unavailable.'}`,
+        { severity: 'error' },
+      );
+      return false;
+    }
+    entriesRef.current = nextEntries;
+    setEntries(nextEntries);
+    return true;
+  };
+
+  // Scrolls a day-list card so it sits just below the sticky summary. Repeats for a few frames
+  // because the summary switches to its compact layout (changing height) while scrolling.
+  const revealDay = (dateKey: string, onDone: () => void) => {
+    let attempts = 0;
+    const step = () => {
+      const card = dayCards.current[dateKey];
+      const summary = summaryRef.current;
+      if (!card || !summary || attempts >= 8) {
+        onDone();
+        return;
+      }
+      attempts += 1;
+      const delta = card.getBoundingClientRect().top - (summary.getBoundingClientRect().bottom + 12);
+      const before = window.scrollY;
+      if (Math.abs(delta) > 1) {
+        window.scrollBy(0, delta);
+      }
+      if (Math.abs(delta) <= 1 || (attempts > 1 && window.scrollY === before)) {
+        onDone();
+        return;
+      }
+      window.requestAnimationFrame(() => window.requestAnimationFrame(step));
+    };
+    window.requestAnimationFrame(step);
+  };
+
+  const addTimeToday = () => {
+    const today = dayjs();
+    if (showWeeklyGrid) {
+      openNewEntry(today);
+      return;
+    }
+    setWeekStart(getMonday(today));
+    revealDay(formatLocalDate(today), () => openNewEntry(today));
+  };
+
+  const openNewEntry = (date: Dayjs) => {
+    const dateKey = formatLocalDate(date);
+    const dayTotal = sumHours(entries.filter((entry) => entry.date === dateKey).map((entry) => entry.hours));
+    const missing = getDailyShortfall(date, dayTotal);
+    const projectId = getLastActiveProjectId(entries, dateKey);
     setEntryDialog({
       entry: null,
-      draft: { ...EMPTY_DRAFT, date: formatLocalDate(date), hours },
+      draft: {
+        ...EMPTY_DRAFT,
+        date: dateKey,
+        projectId,
+        activity: projectId ? getCarriedActivity(entries, dateKey, projectId) : '',
+        hours: missing === '0' ? '' : missing,
+      },
     });
   };
 
@@ -420,41 +508,47 @@ export default function TimeTrackerApp() {
       return;
     }
     const nextEntries = [...entries, ...copies];
-    try {
-      persistEntries(nextEntries);
-    } catch (error) {
-      notifications.show(
-        `Could not copy. ${error instanceof Error ? error.message : 'Browser storage is unavailable.'}`,
-        { severity: 'error' },
-      );
+    if (!commitEntries(nextEntries, 'Could not copy.')) {
       return;
     }
-    setEntries(nextEntries);
     const count = copies.length === 1 ? '1 entry' : `${copies.length} entries`;
-    notifications.show(`Copied ${count} to ${targetDay.format('DD/MM/YYYY')}.`, {
+    const key = `copied-${copies[0].id}`;
+    const copyIds = new Set(copies.map((entry) => entry.id));
+    notifications.show(`Copied ${count} to ${targetDay.format('ddd DD/MM/YYYY')}.`, {
+      key,
       severity: 'success',
-      autoHideDuration: 3000,
+      autoHideDuration: 6000,
+      actionText: 'Undo',
+      onAction: () => {
+        notifications.close(key);
+        commitEntries(
+          entriesRef.current.filter((entry) => !copyIds.has(entry.id)),
+          'Could not undo the copy.',
+        );
+      },
     });
   };
 
-  const removeEntry = () => {
-    if (!deleteTarget) {
+  const removeEntryWithUndo = (target: TimeEntry) => {
+    const nextEntries = entries.filter((entry) => entry.id !== target.id);
+    if (!commitEntries(nextEntries, 'Could not delete the entry.')) {
       return;
     }
-    try {
-      const nextEntries = entries.filter((entry) => entry.id !== deleteTarget.id);
-      persistEntries(nextEntries);
-      setEntries(nextEntries);
-      const deletedDate = deleteTarget.date;
-      setDeleteTarget(null);
-      notifications.show('Time entry deleted.', { severity: 'success', autoHideDuration: 3000 });
-      window.requestAnimationFrame(() => headings.current[deletedDate]?.focus());
-    } catch (error) {
-      notifications.show(
-        error instanceof Error ? `Could not delete the entry: ${error.message}` : 'Could not delete the entry.',
-        { severity: 'error' },
-      );
-    }
+    setEntryDialog(null);
+    const key = `deleted-${target.id}`;
+    notifications.show(
+      `Deleted ${formatHours(target.hours)} h · ${projectLabel(target.projectId)} · ${dayjs(target.date).format('DD/MM/YYYY')}.`,
+      {
+        key,
+        severity: 'success',
+        autoHideDuration: 8000,
+        actionText: 'Undo',
+        onAction: () => {
+          notifications.close(key);
+          commitEntries([...entriesRef.current, target], 'Could not restore the entry.');
+        },
+      },
+    );
   };
 
   const changeWeek = (delta: number) => setWeekStart((current) => current.add(delta, 'week'));
@@ -578,9 +672,9 @@ export default function TimeTrackerApp() {
                 size="small"
                 variant="contained"
                 startIcon={<AddIcon />}
-                onClick={() => openNewEntry(dayjs())}
+                onClick={addTimeToday}
               >
-                Log today
+                Add time today
               </Button>
             </Stack>
             ) : (
@@ -651,9 +745,9 @@ export default function TimeTrackerApp() {
                 <Button
                   variant="contained"
                   startIcon={<AddIcon />}
-                  onClick={() => openNewEntry(dayjs())}
+                  onClick={addTimeToday}
                 >
-                  Log today
+                  Add time today
                 </Button>
               </Box>
             </Stack>
@@ -675,15 +769,10 @@ export default function TimeTrackerApp() {
                 <ToggleButton value="days">Day list</ToggleButton>
               </ToggleButtonGroup>
               {showWeeklyGrid && (
-                <ToggleButton
-                  value="weekends"
-                  size="small"
-                  selected={showWeekends}
-                  onChange={toggleWeekends}
-                  aria-label="Show weekend days"
-                >
-                  {showWeekends ? 'Hide weekends' : 'Show weekends'}
-                </ToggleButton>
+                <FormControlLabel
+                  control={<Switch checked={showWeekends} onChange={toggleWeekends} />}
+                  label="Show weekends"
+                />
               )}
             </Stack>
           )}
@@ -702,7 +791,7 @@ export default function TimeTrackerApp() {
               entries={entries}
               onSave={saveEntry}
               onEdit={(entry) => setEntryDialog({ entry, draft: { ...entry } })}
-              onDelete={setDeleteTarget}
+              onDelete={removeEntryWithUndo}
               onClone={cloneToNextDay}
             />
           ) : (
@@ -718,6 +807,9 @@ export default function TimeTrackerApp() {
               return (
                 <Paper
                   key={dateKey}
+                  ref={(element: HTMLElement | null) => {
+                    dayCards.current[dateKey] = element;
+                  }}
                   variant="outlined"
                   sx={{
                     p: { xs: 2, sm: 2.5 },
@@ -752,11 +844,11 @@ export default function TimeTrackerApp() {
                           >
                             {date.format('dddd, MMMM D')}
                           </Typography>
-                          <Tooltip title="Copy day to next day">
+                          <Tooltip title={`Copy all entries to ${date.add(1, 'day').format('ddd DD/MM')}`}>
                             <span>
                               <IconButton
                                 size="small"
-                                aria-label={`Copy ${dateKey} to next day`}
+                                aria-label={`Copy all ${dateKey} entries to next day`}
                                 disabled={dateEntries.length === 0}
                                 onClick={() => cloneToNextDay(dateEntries)}
                                 sx={{ width: 28, height: 28, border: 0, bgcolor: 'transparent' }}
@@ -768,28 +860,14 @@ export default function TimeTrackerApp() {
                         </Stack>
                         <DailyHours date={date} total={total} />
                       </Box>
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        useFlexGap
-                        sx={{ flexWrap: 'wrap' }}
+                      <Button
+                        variant="outlined"
+                        startIcon={<AddIcon />}
+                        onClick={() => openNewEntry(date)}
+                        sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }}
                       >
-                        {belowReference && (
-                          <Button
-                            variant="outlined"
-                            onClick={() => openNewEntry(date, remaining)}
-                          >
-                            Log remaining ({formatHours(remaining)} h)
-                          </Button>
-                        )}
-                        <Button
-                          variant="outlined"
-                          startIcon={<AddIcon />}
-                          onClick={() => openNewEntry(date)}
-                        >
-                          Add time
-                        </Button>
-                      </Stack>
+                        {belowReference ? `Add time (${formatHours(remaining)} h missing)` : 'Add time'}
+                      </Button>
                     </Stack>
                     {dateEntries.length > 0 ? (
                       <Stack spacing={1}>
@@ -831,7 +909,7 @@ export default function TimeTrackerApp() {
                                 </Typography>
                               </Box>
                               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                                <Tooltip title="Copy to next day">
+                                <Tooltip title={`Copy to ${date.add(1, 'day').format('ddd DD/MM')}`}>
                                   <span>
                                     <IconButton
                                       size="small"
@@ -865,7 +943,7 @@ export default function TimeTrackerApp() {
                                   size="small"
                                   color="error"
                                   startIcon={<DeleteOutlineIcon />}
-                                  onClick={() => setDeleteTarget(entry)}
+                                  onClick={() => removeEntryWithUndo(entry)}
                                 >
                                   Delete
                                 </Button>
@@ -897,33 +975,9 @@ export default function TimeTrackerApp() {
           entries={entries}
           onClose={() => setEntryDialog(null)}
           onSave={saveEntry}
+          onDelete={removeEntryWithUndo}
         />
       )}
-
-      <Dialog
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        fullScreen={isSmallScreen}
-        aria-labelledby="delete-entry-title"
-      >
-        <DialogTitle id="delete-entry-title">Delete time entry?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            {deleteTarget && (
-              <>
-                Delete {dayjs(deleteTarget.date).format('DD/MM/YYYY')} · {projectLabel(deleteTarget.projectId)} ·{' '}
-                {formatHours(deleteTarget.hours)} h?
-              </>
-            )}
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>
-          <Button color="error" variant="contained" onClick={removeEntry}>
-            Delete entry
-          </Button>
-        </DialogActions>
-      </Dialog>
     </LocalizationProvider>
   );
 }

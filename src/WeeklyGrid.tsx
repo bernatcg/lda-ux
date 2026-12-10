@@ -24,6 +24,7 @@ import {
   activities,
   formatHours,
   formatLocalDate,
+  getCarriedActivity,
   getDailyShortfall,
   normalizeHours,
   projects,
@@ -70,13 +71,15 @@ function NewCellEntry({
   const label = `${project.name}, ${date}`;
 
   const startEntry = () => {
-    const previous = entries
-      .filter((entry) => entry.projectId === projectId && entry.date < date)
-      .reduce<TimeEntry | undefined>(
-        (latest, entry) => !latest || entry.date >= latest.date ? entry : latest,
-        undefined,
-      );
-    setDraft({ date, projectId, activity: previous?.activity ?? '', hours: '', comment: '' });
+    const dayTotal = sumHours(entries.filter((entry) => entry.date === date).map((entry) => entry.hours));
+    const missing = getDailyShortfall(dayjs(date), dayTotal);
+    setDraft({
+      date,
+      projectId,
+      activity: getCarriedActivity(entries, date, projectId),
+      hours: missing === '0' ? '' : missing,
+      comment: '',
+    });
     setError('');
   };
 
@@ -109,13 +112,21 @@ function NewCellEntry({
   };
 
   if (!draft) {
+    if (!project.active) {
+      return null;
+    }
     return (
       <Button
         size="small"
+        fullWidth
         startIcon={<AddIcon />}
-        disabled={!project.active}
         aria-label={`Add time: ${label}`}
         onClick={startEntry}
+        sx={{
+          color: 'text.secondary',
+          border: '1px dashed transparent',
+          '&:hover': { color: 'primary.main', borderColor: 'primary.main' },
+        }}
       >
         Add time
       </Button>
@@ -123,7 +134,18 @@ function NewCellEntry({
   }
 
   return (
-    <Box component="form" onSubmit={submit} aria-label={`New time: ${label}`} noValidate>
+    <Box
+      component="form"
+      onSubmit={submit}
+      aria-label={`New time: ${label}`}
+      noValidate
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !saving) {
+          event.stopPropagation();
+          setDraft(null);
+        }
+      }}
+    >
       <Stack spacing={1}>
         <TextField
           autoFocus
@@ -131,6 +153,7 @@ function NewCellEntry({
           label="Hours"
           value={draft.hours}
           disabled={saving}
+          onFocus={(event) => event.target.select()}
           onChange={(event) => {
             setDraft({ ...draft, hours: event.target.value });
             setError('');
@@ -155,10 +178,15 @@ function NewCellEntry({
           ))}
         </TextField>
         {error && <Typography variant="caption" color="error" role="alert">{error}</Typography>}
-        <Button type="submit" variant="contained" size="small" disabled={saving}>
-          {saving ? 'Saving…' : 'Save'}
-        </Button>
-        <Button size="small" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button>
+        <Stack direction="row" spacing={0.5}>
+          <Button type="submit" variant="contained" size="small" disabled={saving} sx={{ flex: 1, minWidth: 0 }}>
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+          <Button size="small" disabled={saving} onClick={() => setDraft(null)} sx={{ flex: 1, minWidth: 0 }}>
+            Cancel
+          </Button>
+        </Stack>
+        <Typography variant="caption" color="text.secondary">Enter to save · Esc to cancel</Typography>
       </Stack>
     </Box>
   );
@@ -189,10 +217,28 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
 
   return (
     <Stack spacing={1.5} sx={{ minWidth: 0, width: '100%' }}>
-      <Typography variant="body2" color="text.secondary">
-        Add hours and an activity in any cell. Activities default to the most recent earlier
-        entry for that project. Select an entry to edit its details.
-      </Typography>
+      <Stack
+        direction="row"
+        useFlexGap
+        sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          Click <strong>Add time</strong> in a cell — hours are pre-filled with what is missing
+          that day and the activity is carried over. Click an entry to edit it.
+        </Typography>
+        <Stack direction="row" spacing={2} aria-label="Colour legend" role="list">
+          {[
+            { label: 'Today', color: (theme: Theme) => alpha(theme.palette.primary.main, 0.2), border: 'primary.main' },
+            { label: 'Hours missing', color: (theme: Theme) => alpha(theme.palette.warning.main, 0.2), border: 'warning.main' },
+            { label: 'Weekend', color: (theme: Theme) => theme.palette.action.hover, border: 'divider' },
+          ].map((item) => (
+            <Stack key={item.label} role="listitem" direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+              <Box sx={{ width: 14, height: 14, borderRadius: 0.5, border: 1, borderColor: item.border, bgcolor: item.color }} />
+              <Typography variant="caption" color="text.secondary">{item.label}</Typography>
+            </Stack>
+          ))}
+        </Stack>
+      </Stack>
       <TableContainer
         role="region"
         aria-label="Scrollable weekly grid"
@@ -231,11 +277,11 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
                 >
                   <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
                     <Typography sx={{ fontWeight: 600 }}>{date.format('ddd')}</Typography>
-                    <Tooltip title="Copy day to next day">
+                    <Tooltip title={`Copy all ${date.format('ddd')} entries to ${date.add(1, 'day').format('ddd DD/MM')}`}>
                       <span>
                         <IconButton
                           size="small"
-                          aria-label={`Copy ${dateKey} to next day`}
+                          aria-label={`Copy all ${dateKey} entries to next day`}
                           disabled={!entries.some((entry) => entry.date === dateKey)}
                           onClick={() => onClone(entries.filter((entry) => entry.date === dateKey))}
                           sx={smallIconButton}
@@ -268,18 +314,31 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
                     <TableCell key={dateKey} sx={{ bgcolor: (theme) => columnBackground(theme, date) }}>
                       <Stack spacing={1}>
                         {cellEntries.map((entry) => (
-                          <Box key={entry.id} sx={{ position: 'relative', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                          <Box
+                            key={entry.id}
+                            sx={{
+                              position: 'relative',
+                              border: 1,
+                              borderColor: 'divider',
+                              borderRadius: 1,
+                              bgcolor: 'background.paper',
+                              transition: 'border-color 120ms',
+                              '&:hover, &:focus-within': { borderColor: 'primary.main' },
+                            }}
+                          >
+                            <Tooltip title="Click to edit" placement="bottom-start" enterDelay={600}>
                             <Button
                               fullWidth
                               onClick={() => onEdit(entry)}
                               aria-label={`Edit ${entry.hours} hours, ${entry.activity}: ${project.name}, ${dateKey}`}
-                              sx={{ flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', pl: 1, pr: 6.5 }}
+                              sx={{ flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', pl: 1, pr: 6.5, color: 'text.primary' }}
                             >
                               <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>{formatHours(entry.hours)} h</Typography>
                               <Typography component="span" variant="caption">{entry.activity}</Typography>
                               {entry.comment && <Typography component="span" variant="caption" color="text.secondary">{entry.comment}</Typography>}
                             </Button>
-                            <Tooltip title="Copy to next day">
+                            </Tooltip>
+                            <Tooltip title={`Copy to ${date.add(1, 'day').format('ddd DD/MM')}`}>
                               <span style={{ position: 'absolute', top: 4, right: 30 }}>
                                 <IconButton
                                   size="small"
@@ -291,6 +350,7 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
                                 </IconButton>
                               </span>
                             </Tooltip>
+                            <Tooltip title="Delete (can be undone)">
                             <IconButton
                               size="small"
                               color="error"
@@ -305,6 +365,7 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
                             >
                               <DeleteOutlineIcon sx={{ fontSize: 16 }} />
                             </IconButton>
+                            </Tooltip>
                           </Box>
                         ))}
                         <NewCellEntry date={dateKey} projectId={project.id} entries={entries} onSave={onSave} />

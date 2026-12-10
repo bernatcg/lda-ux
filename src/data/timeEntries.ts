@@ -325,6 +325,30 @@ export function getDailyShortfall(date: Dayjs, total: string): string {
     : '0';
 }
 
+function latestBefore(entries: TimeEntry[], date: string): TimeEntry | undefined {
+  return entries
+    .filter((entry) => entry.date < date)
+    .reduce<TimeEntry | undefined>(
+      (latest, entry) => (!latest || entry.date >= latest.date ? entry : latest),
+      undefined,
+    );
+}
+
+/** Activity carried over from the project's latest earlier entry, else the latest earlier entry overall. */
+export function getCarriedActivity(entries: TimeEntry[], date: string, projectId: string): Activity | '' {
+  return (
+    latestBefore(entries.filter((entry) => entry.projectId === projectId), date)?.activity
+    ?? latestBefore(entries, date)?.activity
+    ?? ''
+  );
+}
+
+/** Most recently used active project before (or on) the given date. */
+export function getLastActiveProjectId(entries: TimeEntry[], date: string): string {
+  const active = new Set(projects.filter((project) => project.active).map((project) => project.id));
+  return latestBefore(entries.filter((entry) => active.has(entry.projectId)), `${date}~`)?.projectId ?? '';
+}
+
 export function projectLabel(projectId: string): string {
   const project = projects.find((item) => item.id === projectId);
   return project ? `${project.name} (${project.customer})` : 'Unknown project';
