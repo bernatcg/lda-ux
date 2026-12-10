@@ -39,6 +39,7 @@ export default function ColorModeIconDropdown(props: IconButtonOwnProps) {
     );
   }
   const resolvedMode = (systemMode || mode) as 'light' | 'dark';
+  const selectedMode = mode === 'system' ? `System (${resolvedMode})` : mode;
   const icon = {
     light: <LightModeIcon />,
     dark: <DarkModeIcon />,
@@ -46,20 +47,21 @@ export default function ColorModeIconDropdown(props: IconButtonOwnProps) {
   return (
     <React.Fragment>
       <IconButton
-        data-screenshot="toggle-mode"
+        {...props}
         onClick={handleClick}
         disableRipple
         size="small"
+        aria-label={`Appearance: ${selectedMode}. Choose System, Light, or Dark theme`}
+        title={`Appearance: ${selectedMode}`}
         aria-controls={open ? 'color-scheme-menu' : undefined}
         aria-haspopup="true"
         aria-expanded={open ? 'true' : undefined}
-        {...props}
       >
         {icon}
       </IconButton>
       <Menu
         anchorEl={anchorEl}
-        id="account-menu"
+        id="color-scheme-menu"
         open={open}
         onClose={handleClose}
         onClick={handleClose}

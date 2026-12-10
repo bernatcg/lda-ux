@@ -46,7 +46,12 @@ export default function AppTheme(props: AppThemeProps) {
     return <React.Fragment>{children}</React.Fragment>;
   }
   return (
-    <ThemeProvider theme={theme} disableTransitionOnChange>
+    <ThemeProvider
+      theme={theme}
+      disableTransitionOnChange
+      defaultMode="system"
+      modeStorageKey="time-tracker-color-scheme"
+    >
       {children}
     </ThemeProvider>
   );

@@ -1,5 +1,5 @@
 {
-  "name": "lda-ux-template",
+  "name": "time-tracker",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -13,13 +13,10 @@
     "@emotion/styled": "latest",
     "@mui/icons-material": "latest",
     "@mui/material": "latest",
-    "@mui/x-data-grid": "latest",
     "@mui/x-date-pickers": "latest",
-    "@mui/x-date-pickers-pro": "latest",
     "dayjs": "latest",
     "react": "latest",
-    "react-dom": "latest",
-    "react-router": "latest"
+    "react-dom": "latest"
   },
   "devDependencies": {
     "@types/react": "latest",

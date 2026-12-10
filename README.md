@@ -1,6 +1,10 @@
-# LDA UX
+# Time Tracker
 
-A browser-based dashboard built with React, TypeScript, Vite, and Material UI.
+A responsive weekly time tracker built with React, TypeScript, Vite, and Material UI.
+Entries are stored in this browser under the versioned `time-tracker:v1` local-storage
+key; no account or backend is required. The initial week is seeded on first use.
+Appearance follows the system setting by default and can be overridden with the
+System, Light, and Dark control.
 
 ## Requirements
 
@@ -39,11 +43,10 @@ run `npm run build` and `npm run preview`, then open `/lda-ux/` on the preview s
 
 ```text
 src/
-  components/   Dashboard layout and employee list, detail, and form views
-  data/         Employee model, validation, and localStorage-backed data operations
-  hooks/        Dialog and notification providers
-  theme/        Material UI theme and component customizations
-  CrudDashboard.tsx
+  data/         Time-entry catalogs, seed data, validation, and local storage
+  hooks/        Notification provider
+  theme/        MUI theme, color mode, and component customizations
+  TimeTrackerApp.tsx
   main.tsx
 ```
 
@@ -51,6 +54,5 @@ src/
 
 - React and TypeScript
 - Vite
-- Material UI, including MUI X Data Grid and Date Pickers
-- React Router
+- Material UI and MUI X Date Pickers
 - Day.js

@@ -1,0 +1,704 @@
+import * as React from 'react';
+import AddIcon from '@mui/icons-material/Add';
+import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
+import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineRounded';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import CircularProgress from '@mui/material/CircularProgress';
+import Container from '@mui/material/Container';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import FormControl from '@mui/material/FormControl';
+import FormHelperText from '@mui/material/FormHelperText';
+import IconButton from '@mui/material/IconButton';
+import InputLabel from '@mui/material/InputLabel';
+import MenuItem from '@mui/material/MenuItem';
+import Paper from '@mui/material/Paper';
+import Select from '@mui/material/Select';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import { useTheme } from '@mui/material/styles';
+import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
+import { DatePicker } from '@mui/x-date-pickers/DatePicker';
+import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
+import dayjs, { type Dayjs } from 'dayjs';
+import useNotifications from './hooks/useNotifications/useNotifications';
+import {
+  activities,
+  compareHours,
+  DAILY_REFERENCE,
+  formatHours,
+  formatLocalDate,
+  getMonday,
+  loadEntries,
+  normalizeHours,
+  parseLocalDate,
+  persistEntries,
+  projects,
+  projectLabel,
+  subtractHours,
+  sumHours,
+  validateDraft,
+  type Activity,
+  type EntryDraft,
+  type TimeEntry,
+} from './data/timeEntries';
+import ColorModeIconDropdown from './theme/ColorModeIconDropdown';
+
+const EMPTY_DRAFT: EntryDraft = {
+  date: '',
+  projectId: '',
+  activity: '',
+  hours: '',
+  comment: '',
+};
+
+function getWeekDays(monday: Dayjs) {
+  return Array.from({ length: 7 }, (_, index) => monday.add(index, 'day'));
+}
+
+function newEntryId(): string {
+  return globalThis.crypto.randomUUID();
+}
+
+interface EntryDialogProps {
+  open: boolean;
+  entry: TimeEntry | null;
+  initialDraft: EntryDraft;
+  entries: TimeEntry[];
+  onClose: () => void;
+  onSave: (entry: TimeEntry) => Promise<void>;
+}
+
+function EntryDialog({
+  open,
+  entry,
+  initialDraft,
+  entries,
+  onClose,
+  onSave,
+}: EntryDialogProps) {
+  const theme = useTheme();
+  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
+  const [draft, setDraft] = React.useState(initialDraft);
+  const [errors, setErrors] = React.useState<Partial<Record<keyof EntryDraft, string>>>({});
+  const [saveError, setSaveError] = React.useState('');
+  const [saving, setSaving] = React.useState(false);
+  const fieldRefs = React.useRef<Partial<Record<keyof EntryDraft, HTMLElement | null>>>({});
+
+  const changeDraft = <K extends keyof EntryDraft>(field: K, value: EntryDraft[K]) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+    setErrors((current) => ({ ...current, [field]: undefined }));
+    setSaveError('');
+  };
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const validationErrors = validateDraft(draft, entries, entry?.id);
+    setErrors(validationErrors);
+    const firstInvalid = (Object.keys(validationErrors) as (keyof EntryDraft)[])[0];
+    if (firstInvalid) {
+      fieldRefs.current[firstInvalid]?.focus();
+      return;
+    }
+
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onSave({
+        id: entry?.id ?? newEntryId(),
+        date: draft.date,
+        projectId: draft.projectId,
+        activity: draft.activity as Activity,
+        hours: normalizeHours(draft.hours),
+        comment: draft.comment.trim(),
+      });
+    } catch (error) {
+      setSaveError(
+        error instanceof Error ? error.message : 'Could not save this entry. Please try again.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const dateValue = parseLocalDate(draft.date);
+  const projectError = errors.projectId;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={saving ? undefined : onClose}
+      fullScreen={fullScreen}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby="entry-dialog-title"
+    >
+      <Box component="form" onSubmit={submit} noValidate>
+        <DialogTitle id="entry-dialog-title">
+          {entry ? 'Edit time entry' : 'Add time'}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2.5} sx={{ pt: 1 }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <DatePicker
+                label="Date"
+                value={dateValue}
+                onChange={(value) =>
+                  changeDraft('date', value?.isValid() ? formatLocalDate(value) : '')
+                }
+                slotProps={{
+                  textField: {
+                    required: true,
+                    fullWidth: true,
+                    inputRef: (element: HTMLElement | null) => {
+                      fieldRefs.current.date = element;
+                    },
+                    error: Boolean(errors.date),
+                    helperText: errors.date,
+                  },
+                }}
+              />
+              <Button
+                type="button"
+                variant="outlined"
+                onClick={() => changeDraft('date', formatLocalDate(dayjs().subtract(1, 'day')))}
+                sx={{ flexShrink: 0 }}
+              >
+                Yesterday
+              </Button>
+            </Stack>
+            <FormControl required fullWidth error={Boolean(projectError)}>
+              <InputLabel id="entry-project-label">Project</InputLabel>
+              <Select
+                labelId="entry-project-label"
+                id="entry-project"
+                label="Project"
+                value={draft.projectId}
+                inputRef={(element: HTMLElement | null) => {
+                  fieldRefs.current.projectId = element;
+                }}
+                onChange={(event) => changeDraft('projectId', event.target.value)}
+              >
+                {projects
+                  .filter((project) => project.active || project.id === entry?.projectId)
+                  .map((project) => (
+                    <MenuItem key={project.id} value={project.id} disabled={!project.active}>
+                      {project.name} ({project.customer})
+                      {!project.active ? ' — inactive (current)' : ''}
+                    </MenuItem>
+                  ))}
+              </Select>
+              {projectError && <FormHelperText>{projectError}</FormHelperText>}
+            </FormControl>
+            <FormControl required fullWidth error={Boolean(errors.activity)}>
+              <InputLabel id="entry-activity-label">Activity</InputLabel>
+              <Select
+                labelId="entry-activity-label"
+                id="entry-activity"
+                label="Activity"
+                value={draft.activity}
+                inputRef={(element: HTMLElement | null) => {
+                  fieldRefs.current.activity = element;
+                }}
+                onChange={(event) => changeDraft('activity', event.target.value as Activity)}
+              >
+                {activities.map((activity) => (
+                  <MenuItem key={activity} value={activity}>
+                    {activity}
+                  </MenuItem>
+                ))}
+              </Select>
+              {errors.activity && <FormHelperText>{errors.activity}</FormHelperText>}
+            </FormControl>
+            <TextField
+              required
+              label="Hours"
+              type="text"
+              value={draft.hours}
+              onChange={(event) => changeDraft('hours', event.target.value)}
+              slotProps={{ htmlInput: { inputMode: 'decimal' } }}
+              inputRef={(element: HTMLElement | null) => {
+                fieldRefs.current.hours = element;
+              }}
+              error={Boolean(errors.hours)}
+              helperText={errors.hours ?? 'Enter decimal hours, for example 2.5.'}
+              id="entry-hours"
+            />
+            <TextField
+              label="Comment (optional)"
+              value={draft.comment}
+              onChange={(event) => changeDraft('comment', event.target.value)}
+              multiline
+              minRows={2}
+            />
+            {saveError && (
+              <Typography role="alert" color="error">
+                {saveError}
+              </Typography>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2, flexWrap: 'wrap' }}>
+          <Button type="button" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="contained" disabled={saving}>
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+export default function TimeTrackerApp() {
+  const [entries, setEntries] = React.useState<TimeEntry[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState('');
+  const [retry, setRetry] = React.useState(0);
+  const [weekStart, setWeekStart] = React.useState(() => getMonday(dayjs()));
+  const [entryDialog, setEntryDialog] = React.useState<{
+    entry: TimeEntry | null;
+    draft: EntryDraft;
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<TimeEntry | null>(null);
+  const headings = React.useRef<Record<string, HTMLElement | null>>({});
+  const notifications = useNotifications();
+  const theme = useTheme();
+  const isSmallScreen = useMediaQuery(theme.breakpoints.down('sm'));
+
+  React.useEffect(() => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      setEntries(loadEntries());
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : 'Could not load time entries from this browser.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [retry]);
+
+  const days = React.useMemo(() => getWeekDays(weekStart), [weekStart]);
+  const weekEnd = weekStart.add(6, 'day');
+  const weekEntries = entries.filter((entry) => entry.date >= formatLocalDate(weekStart) && entry.date <= formatLocalDate(weekEnd));
+  const weekdayEntries = entries.filter((entry) => {
+    return entry.date >= formatLocalDate(weekStart) && entry.date < formatLocalDate(weekStart.add(5, 'day'));
+  });
+  const weekdayTotal = sumHours(weekdayEntries.map((entry) => entry.hours));
+  const missingHours = sumHours(
+    days.slice(0, 5).map((date) => {
+      const total = sumHours(
+        entries.filter((entry) => entry.date === formatLocalDate(date)).map((entry) => entry.hours),
+      );
+      return compareHours(total, DAILY_REFERENCE) < 0
+        ? subtractHours(DAILY_REFERENCE, total)
+        : '0';
+    }),
+  );
+  const hasWeekEntries = weekEntries.length > 0;
+
+  const openNewEntry = (date: Dayjs, hours = '') => {
+    setEntryDialog({
+      entry: null,
+      draft: { ...EMPTY_DRAFT, date: formatLocalDate(date), hours },
+    });
+  };
+
+  const saveEntry = async (entry: TimeEntry) => {
+    const nextEntries = entryDialog?.entry
+      ? entries.map((item) => (item.id === entry.id ? entry : item))
+      : [...entries, entry];
+    try {
+      persistEntries(nextEntries);
+    } catch (error) {
+      throw new Error(
+        `Could not save this entry. ${
+          error instanceof Error ? error.message : 'Browser storage is unavailable.'
+        }`,
+      );
+    }
+    setEntries(nextEntries);
+    const destinationWeek = getMonday(dayjs(entry.date));
+    setWeekStart(destinationWeek);
+    setEntryDialog(null);
+    notifications.show(entryDialog?.entry ? 'Time entry updated.' : 'Time entry saved.', {
+      severity: 'success',
+      autoHideDuration: 3000,
+    });
+    if (entryDialog?.entry && entryDialog.entry.date !== entry.date) {
+      window.requestAnimationFrame(() => headings.current[entry.date]?.focus());
+    }
+  };
+
+  const removeEntry = () => {
+    if (!deleteTarget) {
+      return;
+    }
+    try {
+      const nextEntries = entries.filter((entry) => entry.id !== deleteTarget.id);
+      persistEntries(nextEntries);
+      setEntries(nextEntries);
+      const deletedDate = deleteTarget.date;
+      setDeleteTarget(null);
+      notifications.show('Time entry deleted.', { severity: 'success', autoHideDuration: 3000 });
+      window.requestAnimationFrame(() => headings.current[deletedDate]?.focus());
+    } catch (error) {
+      notifications.show(
+        error instanceof Error ? `Could not delete the entry: ${error.message}` : 'Could not delete the entry.',
+        { severity: 'error' },
+      );
+    }
+  };
+
+  const changeWeek = (delta: number) => setWeekStart((current) => current.add(delta, 'week'));
+  const formatRange = (start: Dayjs, end: Dayjs) => {
+    const startText = start.format('MMM D');
+    const endText = end.format(start.month() === end.month() ? 'D, YYYY' : 'MMM D, YYYY');
+    return `${startText} – ${endText}`;
+  };
+
+  if (loading) {
+    return (
+      <Box
+        role="status"
+        aria-label="Loading time entries"
+        sx={{ minHeight: '100dvh', display: 'grid', placeItems: 'center' }}
+      >
+        <CircularProgress />
+      </Box>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <Container maxWidth="sm" sx={{ py: { xs: 4, sm: 8 } }}>
+        <Paper variant="outlined" sx={{ p: 3 }}>
+          <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
+            <Typography variant="h5" component="h1">
+              Time entries could not be loaded
+            </Typography>
+            <Typography role="alert" color="error">
+              {loadError}
+            </Typography>
+            <Button variant="contained" onClick={() => setRetry((current) => current + 1)}>
+              Retry
+            </Button>
+          </Stack>
+        </Paper>
+      </Container>
+    );
+  }
+
+  return (
+    <LocalizationProvider dateAdapter={AdapterDayjs}>
+      <Container maxWidth="md" sx={{ py: { xs: 2, sm: 4 } }}>
+        <Stack spacing={3}>
+          <Box
+            component="header"
+            sx={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 2,
+            }}
+          >
+            <Box>
+              <Typography variant="h4" component="h1" sx={{ fontSize: { xs: '1.65rem', sm: '2rem' } }}>
+                Time tracker
+              </Typography>
+              <Typography color="text.secondary">Your week at a glance</Typography>
+            </Box>
+            <ColorModeIconDropdown />
+          </Box>
+
+          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+            <Stack spacing={2}>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                sx={{
+                  alignItems: { sm: 'center' },
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                }}
+              >
+                <Box>
+                  <Typography variant="h5" component="h2">
+                    Week of {weekStart.format('MMMM D')}
+                  </Typography>
+                  <Typography color="text.secondary">{formatRange(weekStart, weekEnd)}</Typography>
+                </Box>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <IconButton aria-label="Previous week" onClick={() => changeWeek(-1)}>
+                    <ArrowBackIosNewIcon fontSize="small" />
+                  </IconButton>
+                  <Button variant="outlined" onClick={() => setWeekStart(getMonday(dayjs()))}>
+                    This week
+                  </Button>
+                  <IconButton aria-label="Next week" onClick={() => changeWeek(1)}>
+                    <ArrowForwardIosIcon fontSize="small" />
+                  </IconButton>
+                </Stack>
+              </Stack>
+
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr auto' },
+                  gap: 2,
+                  alignItems: 'center',
+                  p: 2,
+                  borderRadius: 2,
+                  bgcolor: 'action.hover',
+                }}
+              >
+                <Box>
+                  <Typography variant="overline" color="text.secondary">
+                    Hours still missing
+                  </Typography>
+                  <Typography variant="h4" component="p" aria-live="polite">
+                    {formatHours(missingHours)} h
+                  </Typography>
+                </Box>
+                <Box>
+                  <Typography variant="overline" color="text.secondary">
+                    Weekday total
+                  </Typography>
+                  <Typography variant="h6" component="p">
+                    {formatHours(weekdayTotal)} of 42 h
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {compareHours(weekdayTotal, '42') === 0
+                      ? 'On reference'
+                      : `${formatHours(
+                          compareHours(weekdayTotal, '42') > 0
+                            ? subtractHours(weekdayTotal, '42')
+                            : subtractHours('42', weekdayTotal),
+                        )} h ${compareHours(weekdayTotal, '42') > 0 ? 'above' : 'below'} reference`}
+                  </Typography>
+                </Box>
+                <Button
+                  variant="contained"
+                  startIcon={<AddIcon />}
+                  onClick={() => openNewEntry(dayjs())}
+                >
+                  Log today
+                </Button>
+              </Box>
+            </Stack>
+          </Paper>
+
+          {!hasWeekEntries && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography color="text.secondary">
+                No time has been logged this week yet. Choose a day below to add your first entry.
+              </Typography>
+            </Paper>
+          )}
+
+          <Stack spacing={1.5}>
+            {days.map((date) => {
+              const dateKey = formatLocalDate(date);
+              const dateEntries = entries.filter((entry) => entry.date === dateKey);
+              const total = sumHours(dateEntries.map((entry) => entry.hours));
+              const isWeekday = date.day() !== 0 && date.day() !== 6;
+              const targetComparison = isWeekday ? compareHours(total, DAILY_REFERENCE) : 0;
+              const shortfall =
+                isWeekday && targetComparison < 0
+                  ? subtractHours(DAILY_REFERENCE, total)
+                  : '0';
+              const remaining = isWeekday ? shortfall : '0';
+              const status =
+                !isWeekday
+                  ? 'Weekend — no daily reference'
+                  : targetComparison < 0
+                    ? `${formatHours(shortfall)} h missing`
+                    : targetComparison === 0
+                      ? 'On target'
+                      : `${formatHours(subtractHours(total, DAILY_REFERENCE))} h over`;
+
+              return (
+                <Paper key={dateKey} variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
+                  <Stack spacing={1.5}>
+                    <Stack
+                      direction={{ xs: 'column', sm: 'row' }}
+                      sx={{
+                        alignItems: { sm: 'center' },
+                        justifyContent: 'space-between',
+                        gap: 1,
+                      }}
+                    >
+                      <Box>
+                        <Typography
+                          variant="h6"
+                          component="h2"
+                          id={`day-${dateKey}`}
+                          tabIndex={-1}
+                          ref={(element: HTMLElement | null) => {
+                            headings.current[dateKey] = element;
+                          }}
+                        >
+                          {date.format('dddd, MMMM D')}
+                        </Typography>
+                        <Typography color="text.secondary">
+                          {formatHours(total)} h · {status}
+                        </Typography>
+                      </Box>
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        useFlexGap
+                        sx={{ flexWrap: 'wrap' }}
+                      >
+                        {isWeekday && targetComparison < 0 && (
+                          <Button
+                            variant="outlined"
+                            onClick={() => openNewEntry(date, remaining)}
+                          >
+                            Log remaining ({formatHours(remaining)} h)
+                          </Button>
+                        )}
+                        <Button
+                          variant="outlined"
+                          startIcon={<AddIcon />}
+                          onClick={() => openNewEntry(date)}
+                        >
+                          Add time
+                        </Button>
+                      </Stack>
+                    </Stack>
+                    {dateEntries.length > 0 ? (
+                      <Stack spacing={1}>
+                        {dateEntries.map((entry) => {
+                          const project = projects.find((item) => item.id === entry.projectId);
+                          return (
+                            <Box
+                              key={entry.id}
+                              sx={{
+                                display: 'flex',
+                                flexDirection: { xs: 'column', sm: 'row' },
+                                alignItems: { sm: 'center' },
+                                justifyContent: 'space-between',
+                                gap: 1,
+                                p: 1.5,
+                                borderRadius: 1,
+                                bgcolor: 'background.default',
+                                border: 1,
+                                borderColor: 'divider',
+                              }}
+                            >
+                              <Box sx={{ minWidth: 0 }}>
+                                <Stack
+                                  direction="row"
+                                  spacing={1}
+                                  sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+                                >
+                                  <Typography sx={{ fontWeight: 600 }}>
+                                    {projectLabel(entry.projectId)}
+                                  </Typography>
+                                  {project && !project.active && (
+                                    <Chip label="Inactive project" size="small" color="warning" />
+                                  )}
+                                  <Typography>{formatHours(entry.hours)} h</Typography>
+                                </Stack>
+                                <Typography variant="body2" color="text.secondary">
+                                  {entry.activity}
+                                  {entry.comment ? ` · ${entry.comment}` : ''}
+                                </Typography>
+                              </Box>
+                              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                                <Button
+                                  size="small"
+                                  startIcon={<EditOutlinedIcon />}
+                                  onClick={() =>
+                                    setEntryDialog({
+                                      entry,
+                                      draft: {
+                                        date: entry.date,
+                                        projectId: entry.projectId,
+                                        activity: entry.activity,
+                                        hours: entry.hours,
+                                        comment: entry.comment,
+                                      },
+                                    })
+                                  }
+                                >
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="small"
+                                  color="error"
+                                  startIcon={<DeleteOutlineIcon />}
+                                  onClick={() => setDeleteTarget(entry)}
+                                >
+                                  Delete
+                                </Button>
+                              </Stack>
+                            </Box>
+                          );
+                        })}
+                      </Stack>
+                    ) : (
+                      <Typography variant="body2" color="text.secondary">
+                        No entries yet.
+                      </Typography>
+                    )}
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        </Stack>
+      </Container>
+
+      {entryDialog && (
+        <EntryDialog
+          key={entryDialog.entry?.id ?? `new-${entryDialog.draft.date}-${entryDialog.draft.hours}`}
+          open
+          entry={entryDialog.entry}
+          initialDraft={entryDialog.draft}
+          entries={entries}
+          onClose={() => setEntryDialog(null)}
+          onSave={saveEntry}
+        />
+      )}
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        fullScreen={isSmallScreen}
+        aria-labelledby="delete-entry-title"
+      >
+        <DialogTitle id="delete-entry-title">Delete time entry?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            {deleteTarget && (
+              <>
+                Delete {formatLocalDate(dayjs(deleteTarget.date))} · {projectLabel(deleteTarget.projectId)} ·{' '}
+                {formatHours(deleteTarget.hours)} h?
+              </>
+            )}
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>
+          <Button color="error" variant="contained" onClick={removeEntry}>
+            Delete entry
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </LocalizationProvider>
+  );
+}
