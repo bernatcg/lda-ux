@@ -23,9 +23,11 @@ import Paper from '@mui/material/Paper';
 import Select from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { useTheme } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
@@ -37,6 +39,7 @@ import {
   DAILY_REFERENCE,
   formatHours,
   formatLocalDate,
+  getDailyShortfall,
   getMonday,
   loadEntries,
   normalizeHours,
@@ -52,6 +55,10 @@ import {
   type TimeEntry,
 } from './data/timeEntries';
 import ColorModeIconDropdown from './theme/ColorModeIconDropdown';
+import WeeklyGrid from './WeeklyGrid';
+import DailyHours from './DailyHours';
+
+const SHOW_WEEKENDS_KEY = 'time-tracker:show-weekends';
 
 const EMPTY_DRAFT: EntryDraft = {
   date: '',
@@ -151,6 +158,7 @@ function EntryDialog({
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <DatePicker
                 label="Date"
+                format="DD/MM/YYYY"
                 value={dateValue}
                 onChange={(value) =>
                   changeDraft('date', value?.isValid() ? formatLocalDate(value) : '')
@@ -275,6 +283,26 @@ export default function TimeTrackerApp() {
   const notifications = useNotifications();
   const theme = useTheme();
   const isSmallScreen = useMediaQuery(theme.breakpoints.down('sm'));
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
+  const [desktopView, setDesktopView] = React.useState('week');
+  const showWeeklyGrid = isDesktop && desktopView === 'week';
+  const [showWeekends, setShowWeekends] = React.useState(() => {
+    try {
+      return window.localStorage.getItem(SHOW_WEEKENDS_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleWeekends = () => {
+    const next = !showWeekends;
+    setShowWeekends(next);
+    try {
+      window.localStorage.setItem(SHOW_WEEKENDS_KEY, String(next));
+    } catch {
+      // The preference still applies for this session if storage is unavailable.
+    }
+  };
 
   React.useEffect(() => {
     setLoading(true);
@@ -317,7 +345,8 @@ export default function TimeTrackerApp() {
   };
 
   const saveEntry = async (entry: TimeEntry) => {
-    const nextEntries = entryDialog?.entry
+    const isEditing = entries.some((item) => item.id === entry.id);
+    const nextEntries = isEditing
       ? entries.map((item) => (item.id === entry.id ? entry : item))
       : [...entries, entry];
     try {
@@ -333,7 +362,7 @@ export default function TimeTrackerApp() {
     const destinationWeek = getMonday(dayjs(entry.date));
     setWeekStart(destinationWeek);
     setEntryDialog(null);
-    notifications.show(entryDialog?.entry ? 'Time entry updated.' : 'Time entry saved.', {
+    notifications.show(isEditing ? 'Time entry updated.' : 'Time entry saved.', {
       severity: 'success',
       autoHideDuration: 3000,
     });
@@ -364,9 +393,7 @@ export default function TimeTrackerApp() {
 
   const changeWeek = (delta: number) => setWeekStart((current) => current.add(delta, 'week'));
   const formatRange = (start: Dayjs, end: Dayjs) => {
-    const startText = start.format('MMM D');
-    const endText = end.format(start.month() === end.month() ? 'D, YYYY' : 'MMM D, YYYY');
-    return `${startText} – ${endText}`;
+    return `${start.format('DD/MM/YYYY')} – ${end.format('DD/MM/YYYY')}`;
   };
 
   if (loading) {
@@ -403,7 +430,7 @@ export default function TimeTrackerApp() {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <Container maxWidth="md" sx={{ py: { xs: 2, sm: 4 } }}>
+      <Container maxWidth={showWeeklyGrid ? false : 'md'} sx={{ py: { xs: 2, sm: 4 } }}>
         <Stack spacing={3}>
           <Box
             component="header"
@@ -436,7 +463,7 @@ export default function TimeTrackerApp() {
               >
                 <Box>
                   <Typography variant="h5" component="h2">
-                    Week of {weekStart.format('MMMM D')}
+                    Week of {weekStart.format('DD/MM/YYYY')}
                   </Typography>
                   <Typography color="text.secondary">{formatRange(weekStart, weekEnd)}</Typography>
                 </Box>
@@ -500,6 +527,34 @@ export default function TimeTrackerApp() {
             </Stack>
           </Paper>
 
+          {isDesktop && (
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+              <ToggleButtonGroup
+                exclusive
+                value={desktopView}
+                onChange={(_, value: string | null) => {
+                  if (value) setDesktopView(value);
+                }}
+                aria-label="Time entry view"
+                size="small"
+              >
+                <ToggleButton value="week">Week grid</ToggleButton>
+                <ToggleButton value="days">Day list</ToggleButton>
+              </ToggleButtonGroup>
+              {showWeeklyGrid && (
+                <ToggleButton
+                  value="weekends"
+                  size="small"
+                  selected={showWeekends}
+                  onChange={toggleWeekends}
+                  aria-label="Show weekend days"
+                >
+                  {showWeekends ? 'Hide weekends' : 'Show weekends'}
+                </ToggleButton>
+              )}
+            </Stack>
+          )}
+
           {!hasWeekEntries && (
             <Paper variant="outlined" sx={{ p: 2 }}>
               <Typography color="text.secondary">
@@ -508,29 +563,38 @@ export default function TimeTrackerApp() {
             </Paper>
           )}
 
+          {showWeeklyGrid ? (
+            <WeeklyGrid
+              days={showWeekends ? days : days.slice(0, 5)}
+              entries={entries}
+              onSave={saveEntry}
+              onEdit={(entry) => setEntryDialog({ entry, draft: { ...entry } })}
+              onDelete={setDeleteTarget}
+            />
+          ) : (
           <Stack spacing={1.5}>
             {days.map((date) => {
               const dateKey = formatLocalDate(date);
               const dateEntries = entries.filter((entry) => entry.date === dateKey);
               const total = sumHours(dateEntries.map((entry) => entry.hours));
-              const isWeekday = date.day() !== 0 && date.day() !== 6;
-              const targetComparison = isWeekday ? compareHours(total, DAILY_REFERENCE) : 0;
-              const shortfall =
-                isWeekday && targetComparison < 0
-                  ? subtractHours(DAILY_REFERENCE, total)
-                  : '0';
-              const remaining = isWeekday ? shortfall : '0';
-              const status =
-                !isWeekday
-                  ? 'Weekend — no daily reference'
-                  : targetComparison < 0
-                    ? `${formatHours(shortfall)} h missing`
-                    : targetComparison === 0
-                      ? 'On target'
-                      : `${formatHours(subtractHours(total, DAILY_REFERENCE))} h over`;
+              const remaining = getDailyShortfall(date, total);
+              const belowReference = remaining !== '0';
+              const isToday = date.isSame(dayjs(), 'day');
 
               return (
-                <Paper key={dateKey} variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
+                <Paper
+                  key={dateKey}
+                  variant="outlined"
+                  sx={{
+                    p: { xs: 2, sm: 2.5 },
+                    borderColor: isToday ? 'primary.main' : belowReference ? 'warning.main' : 'divider',
+                    borderLeftWidth: belowReference ? 4 : undefined,
+                    borderLeftColor: belowReference ? 'warning.main' : undefined,
+                    bgcolor: isToday
+                      ? alpha(theme.palette.primary.main, 0.12)
+                      : belowReference ? alpha(theme.palette.warning.main, 0.06) : undefined,
+                  }}
+                >
                   <Stack spacing={1.5}>
                     <Stack
                       direction={{ xs: 'column', sm: 'row' }}
@@ -545,6 +609,7 @@ export default function TimeTrackerApp() {
                           variant="h6"
                           component="h2"
                           id={`day-${dateKey}`}
+                          aria-current={isToday ? 'date' : undefined}
                           tabIndex={-1}
                           ref={(element: HTMLElement | null) => {
                             headings.current[dateKey] = element;
@@ -552,9 +617,7 @@ export default function TimeTrackerApp() {
                         >
                           {date.format('dddd, MMMM D')}
                         </Typography>
-                        <Typography color="text.secondary">
-                          {formatHours(total)} h · {status}
-                        </Typography>
+                        <DailyHours date={date} total={total} />
                       </Box>
                       <Stack
                         direction="row"
@@ -562,7 +625,7 @@ export default function TimeTrackerApp() {
                         useFlexGap
                         sx={{ flexWrap: 'wrap' }}
                       >
-                        {isWeekday && targetComparison < 0 && (
+                        {belowReference && (
                           <Button
                             variant="outlined"
                             onClick={() => openNewEntry(date, remaining)}
@@ -660,6 +723,7 @@ export default function TimeTrackerApp() {
               );
             })}
           </Stack>
+          )}
         </Stack>
       </Container>
 
@@ -686,7 +750,7 @@ export default function TimeTrackerApp() {
           <DialogContentText>
             {deleteTarget && (
               <>
-                Delete {formatLocalDate(dayjs(deleteTarget.date))} · {projectLabel(deleteTarget.projectId)} ·{' '}
+                Delete {dayjs(deleteTarget.date).format('DD/MM/YYYY')} · {projectLabel(deleteTarget.projectId)} ·{' '}
                 {formatHours(deleteTarget.hours)} h?
               </>
             )}

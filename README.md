@@ -4,7 +4,30 @@ A responsive weekly time tracker built with React, TypeScript, Vite, and Materia
 Entries are stored in this browser under the versioned `time-tracker:v1` local-storage
 key; no account or backend is required. The initial week is seeded on first use.
 Appearance follows the system setting by default and can be overridden with the
-System, Light, and Dark control.
+System, Light, and Dark control. Dates use `DD/MM/YYYY`, except in weekly grid
+headers (`Dec 9`) and day-list headings (`Monday, December 7`).
+
+On desktop (900 px and wider), the default week grid shows every project and
+Monday–Sunday columns. The grid uses the full available width and scrolls
+horizontally when the columns do not fit, keeping project labels pinned on the left.
+Use **Hide weekends** / **Show weekends** to toggle Saturday and Sunday columns;
+the choice is remembered in this browser.
+Choose **Add time** in a cell to enter hours and an activity,
+then **Save** (or press Enter). The activity defaults to the most recent earlier
+entry for that project, including previous weeks; hours are never copied. If that
+day has multiple entries, its last-listed activity is suggested. Existing entries
+can be edited or deleted directly from the grid; inactive projects remain visible
+but cannot receive new entries. Daily totals show progress against the weekday
+reference. **Day list** restores the original layout, which is always used on
+mobile and tablet.
+
+Every day shows its entered hours in both views, with the remaining weekday
+hours in parentheses: `5h (-3.4)`. At or above the 8.4-hour reference, only the
+entered hours are shown (`8.4h`); weekends always show entered hours only.
+Counters retain exact decimal precision so small shortfalls are not rounded to zero.
+Today's whole grid column (and its day-list card) has a tinted background, and
+weekdays below reference are highlighted.
+The grid repeats these live counters in its column headers and daily-total footer.
 
 ## Requirements
 

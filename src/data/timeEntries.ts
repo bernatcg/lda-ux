@@ -318,6 +318,13 @@ export function formatHours(value: string | number): string {
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(numeric);
 }
 
+export function getDailyShortfall(date: Dayjs, total: string): string {
+  const isWeekday = date.day() !== 0 && date.day() !== 6;
+  return isWeekday && compareHours(total, DAILY_REFERENCE) < 0
+    ? subtractHours(DAILY_REFERENCE, total)
+    : '0';
+}
+
 export function projectLabel(projectId: string): string {
   const project = projects.find((item) => item.id === projectId);
   return project ? `${project.name} (${project.customer})` : 'Unknown project';
