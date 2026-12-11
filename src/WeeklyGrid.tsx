@@ -26,6 +26,7 @@ import {
   formatLocalDate,
   getCarriedActivity,
   getDailyShortfall,
+  isProjectActive,
   normalizeHours,
   projects,
   sumHours,
@@ -34,6 +35,7 @@ import {
   type TimeEntry,
 } from './data/timeEntries';
 import DailyHours from './DailyHours';
+import { editorSurfaceSx } from './theme/editorSurface';
 
 interface WeeklyGridProps {
   days: Dayjs[];
@@ -67,6 +69,7 @@ function NewCellEntry({
   const [draft, setDraft] = React.useState<EntryDraft | null>(null);
   const [error, setError] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  const hoursRef = React.useRef<HTMLInputElement>(null);
   const project = projects.find((item) => item.id === projectId)!;
   const label = `${project.name}, ${date}`;
 
@@ -139,29 +142,18 @@ function NewCellEntry({
       onSubmit={submit}
       aria-label={`New time: ${label}`}
       noValidate
+      sx={(theme) => ({ ...editorSurfaceSx(theme), borderRadius: 1.5, p: 1.5 })}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !saving) {
+        if (event.key === 'Escape' && !saving && event.currentTarget.contains(event.target as Node)) {
           event.stopPropagation();
           setDraft(null);
         }
       }}
     >
-      <Stack spacing={1}>
-        <TextField
-          autoFocus
-          size="small"
-          label="Hours"
-          value={draft.hours}
-          disabled={saving}
-          onFocus={(event) => event.target.select()}
-          onChange={(event) => {
-            setDraft({ ...draft, hours: event.target.value });
-            setError('');
-          }}
-          slotProps={{ htmlInput: { inputMode: 'decimal', 'aria-label': `Hours: ${label}` } }}
-        />
+      <Stack spacing={1.5}>
         <TextField
           select
+          autoFocus
           size="small"
           label="Activity"
           value={draft.activity}
@@ -171,12 +163,30 @@ function NewCellEntry({
             setDraft({ ...draft, activity: activity ?? '' });
             setError('');
           }}
+          slotProps={{
+            select: {
+              onClose: () => window.setTimeout(() => hoursRef.current?.focus(), 0),
+            },
+          }}
           sx={{ '& .MuiSelect-select': { whiteSpace: 'normal', fontSize: '0.75rem' } }}
         >
           {activities.map((activity) => (
             <MenuItem key={activity} value={activity}>{activity}</MenuItem>
           ))}
         </TextField>
+        <TextField
+          size="small"
+          label="Hours"
+          value={draft.hours}
+          disabled={saving}
+          inputRef={hoursRef}
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => {
+            setDraft({ ...draft, hours: event.target.value });
+            setError('');
+          }}
+          slotProps={{ htmlInput: { inputMode: 'decimal', 'aria-label': `Hours: ${label}` } }}
+        />
         {error && <Typography variant="caption" color="error" role="alert">{error}</Typography>}
         <Stack direction="row" spacing={0.5}>
           <Button type="submit" variant="contained" size="small" disabled={saving} sx={{ flex: 1, minWidth: 0 }}>
@@ -186,7 +196,7 @@ function NewCellEntry({
             Cancel
           </Button>
         </Stack>
-        <Typography variant="caption" color="text.secondary">Enter to save · Esc to cancel</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center', lineHeight: 1.4 }}>Enter to save · Esc to cancel</Typography>
       </Stack>
     </Box>
   );
@@ -282,7 +292,7 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
                         <IconButton
                           size="small"
                           aria-label={`Copy all ${dateKey} entries to next day`}
-                          disabled={!entries.some((entry) => entry.date === dateKey)}
+                          disabled={!entries.some((entry) => entry.date === dateKey && isProjectActive(entry.projectId))}
                           onClick={() => onClone(entries.filter((entry) => entry.date === dateKey))}
                           sx={smallIconButton}
                         >
@@ -338,11 +348,18 @@ export default function WeeklyGrid({ days, entries, onSave, onEdit, onDelete, on
                               {entry.comment && <Typography component="span" variant="caption" color="text.secondary">{entry.comment}</Typography>}
                             </Button>
                             </Tooltip>
-                            <Tooltip title={`Copy to ${date.add(1, 'day').format('ddd DD/MM')}`}>
+                            <Tooltip
+                              title={
+                                project.active
+                                  ? `Copy to ${date.add(1, 'day').format('ddd DD/MM')}`
+                                  : 'Inactive project: cannot be copied'
+                              }
+                            >
                               <span style={{ position: 'absolute', top: 4, right: 30 }}>
                                 <IconButton
                                   size="small"
                                   aria-label={`Copy ${entry.hours} hours, ${entry.activity}: ${project.name}, ${dateKey} to next day`}
+                                  disabled={!project.active}
                                   onClick={() => onClone([entry])}
                                   sx={smallIconButton}
                                 >

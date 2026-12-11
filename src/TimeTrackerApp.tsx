@@ -5,6 +5,7 @@ import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import TodayIcon from '@mui/icons-material/Today';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -39,6 +40,7 @@ import useNotifications from './hooks/useNotifications/useNotifications';
 import {
   activities,
   compareHours,
+  createSeedEntries,
   DAILY_LIMIT,
   formatHours,
   formatLocalDate,
@@ -46,6 +48,7 @@ import {
   getDailyShortfall,
   getLastActiveProjectId,
   getMonday,
+  isProjectActive,
   loadEntries,
   normalizeHours,
   parseLocalDate,
@@ -62,8 +65,11 @@ import {
 import ColorModeIconDropdown from './theme/ColorModeIconDropdown';
 import WeeklyGrid from './WeeklyGrid';
 import DailyHours from './DailyHours';
+import AppFooter from './AppFooter';
+import { editorSurfaceSx } from './theme/editorSurface';
 
 const SHOW_WEEKENDS_KEY = 'time-tracker:show-weekends';
+const WEEKLY_REFERENCE = '42';
 
 const EMPTY_DRAFT: EntryDraft = {
   date: '',
@@ -155,6 +161,7 @@ function EntryDialog({
       fullWidth
       maxWidth="sm"
       aria-labelledby="entry-dialog-title"
+      slotProps={{ paper: { sx: editorSurfaceSx } }}
     >
       <Box component="form" onSubmit={submit} noValidate>
         <DialogTitle id="entry-dialog-title">
@@ -162,7 +169,7 @@ function EntryDialog({
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2.5} sx={{ pt: 1 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-end' }}>
               <DatePicker
                 label="Date"
                 format="DD/MM/YYYY"
@@ -382,15 +389,9 @@ export default function TimeTrackerApp() {
     return entry.date >= formatLocalDate(weekStart) && entry.date < formatLocalDate(weekStart.add(5, 'day'));
   });
   const weekdayTotal = sumHours(weekdayEntries.map((entry) => entry.hours));
-  const missingHours = sumHours(
-    days.slice(0, 5).map((date) => {
-      const dateKey = formatLocalDate(date);
-      const total = sumHours(
-        entries.filter((entry) => entry.date === dateKey).map((entry) => entry.hours),
-      );
-      return getDailyShortfall(date, total);
-    }),
-  );
+  const missingHours = compareHours(weekdayTotal, WEEKLY_REFERENCE) < 0
+    ? subtractHours(WEEKLY_REFERENCE, weekdayTotal)
+    : '0';
   const hasWeekEntries = weekEntries.length > 0;
 
   const commitEntries = (nextEntries: TimeEntry[], failureMessage: string) => {
@@ -432,6 +433,13 @@ export default function TimeTrackerApp() {
       window.requestAnimationFrame(() => window.requestAnimationFrame(step));
     };
     window.requestAnimationFrame(step);
+  };
+
+  const viewToday = () => {
+    const today = dayjs();
+    const todayKey = formatLocalDate(today);
+    setWeekStart(getMonday(today));
+    revealDay(todayKey, () => headings.current[todayKey]?.focus({ preventScroll: true }));
   };
 
   const addTimeToday = () => {
@@ -488,8 +496,13 @@ export default function TimeTrackerApp() {
     }
   };
 
-  const cloneToNextDay = (sourceEntries: TimeEntry[]) => {
+  const cloneToNextDay = (allSourceEntries: TimeEntry[]) => {
+    const sourceEntries = allSourceEntries.filter((entry) => isProjectActive(entry.projectId));
+    const skipped = allSourceEntries.length - sourceEntries.length;
     if (sourceEntries.length === 0) {
+      if (skipped > 0) {
+        notifications.show('Entries from inactive projects cannot be copied.', { severity: 'warning' });
+      }
       return;
     }
     const sourceDate = sourceEntries[0].date;
@@ -514,7 +527,8 @@ export default function TimeTrackerApp() {
     const count = copies.length === 1 ? '1 entry' : `${copies.length} entries`;
     const key = `copied-${copies[0].id}`;
     const copyIds = new Set(copies.map((entry) => entry.id));
-    notifications.show(`Copied ${count} to ${targetDay.format('ddd DD/MM/YYYY')}.`, {
+    const skippedNote = skipped > 0 ? ` Skipped ${skipped} from inactive projects.` : '';
+    notifications.show(`Copied ${count} to ${targetDay.format('ddd DD/MM/YYYY')}.${skippedNote}`, {
       key,
       severity: 'success',
       autoHideDuration: 6000,
@@ -549,6 +563,26 @@ export default function TimeTrackerApp() {
         },
       },
     );
+  };
+
+  const reseedEntries = () => {
+    const previous = entriesRef.current;
+    if (!commitEntries(createSeedEntries(dayjs()), 'Could not reset the sample data.')) {
+      return;
+    }
+    setEntryDialog(null);
+    setWeekStart(getMonday(dayjs()));
+    const key = 'reseeded';
+    notifications.show('All entries were cleared and the sample data was loaded again.', {
+      key,
+      severity: 'success',
+      autoHideDuration: 8000,
+      actionText: 'Undo',
+      onAction: () => {
+        notifications.close(key);
+        commitEntries(previous, 'Could not restore your entries.');
+      },
+    });
   };
 
   const changeWeek = (delta: number) => setWeekStart((current) => current.add(delta, 'week'));
@@ -668,14 +702,21 @@ export default function TimeTrackerApp() {
                   <ArrowForwardIosIcon sx={{ fontSize: 14 }} />
                 </IconButton>
               </Stack>
-              <Button
-                size="small"
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={addTimeToday}
-              >
-                Add time today
-              </Button>
+              <Stack direction="row" spacing={0.75} sx={{ '& .MuiButton-root': { whiteSpace: 'nowrap' } }}>
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<AddIcon />}
+                  onClick={addTimeToday}
+                >
+                  Add time today
+                </Button>
+                {!isDesktop && (
+                  <Button size="small" variant="outlined" startIcon={<TodayIcon />} onClick={viewToday}>
+                    View today
+                  </Button>
+                )}
+              </Stack>
             </Stack>
             ) : (
             <Stack spacing={2}>
@@ -733,22 +774,29 @@ export default function TimeTrackerApp() {
                     {formatHours(weekdayTotal)} of 42 h
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
-                    {compareHours(weekdayTotal, '42') === 0
+                    {compareHours(weekdayTotal, WEEKLY_REFERENCE) === 0
                       ? 'On reference'
                       : `${formatHours(
-                          compareHours(weekdayTotal, '42') > 0
-                            ? subtractHours(weekdayTotal, '42')
-                            : subtractHours('42', weekdayTotal),
-                        )} h ${compareHours(weekdayTotal, '42') > 0 ? 'above' : 'below'} reference`}
+                          compareHours(weekdayTotal, WEEKLY_REFERENCE) > 0
+                            ? subtractHours(weekdayTotal, WEEKLY_REFERENCE)
+                            : subtractHours(WEEKLY_REFERENCE, weekdayTotal),
+                        )} h ${compareHours(weekdayTotal, WEEKLY_REFERENCE) > 0 ? 'above' : 'below'} reference`}
                   </Typography>
                 </Box>
-                <Button
-                  variant="contained"
-                  startIcon={<AddIcon />}
-                  onClick={addTimeToday}
-                >
-                  Add time today
-                </Button>
+                <Stack direction="row" spacing={1} sx={{ '& .MuiButton-root': { px: 1.5, whiteSpace: 'nowrap' } }}>
+                  <Button
+                    variant="contained"
+                    startIcon={<AddIcon />}
+                    onClick={addTimeToday}
+                  >
+                    Add time today
+                  </Button>
+                  {!isDesktop && (
+                    <Button variant="outlined" startIcon={<TodayIcon />} onClick={viewToday}>
+                      View today
+                    </Button>
+                  )}
+                </Stack>
               </Box>
             </Stack>
             )}
@@ -849,7 +897,7 @@ export default function TimeTrackerApp() {
                               <IconButton
                                 size="small"
                                 aria-label={`Copy all ${dateKey} entries to next day`}
-                                disabled={dateEntries.length === 0}
+                                disabled={!dateEntries.some((entry) => isProjectActive(entry.projectId))}
                                 onClick={() => cloneToNextDay(dateEntries)}
                                 sx={{ width: 28, height: 28, border: 0, bgcolor: 'transparent' }}
                               >
@@ -909,11 +957,18 @@ export default function TimeTrackerApp() {
                                 </Typography>
                               </Box>
                               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                                <Tooltip title={`Copy to ${date.add(1, 'day').format('ddd DD/MM')}`}>
+                                <Tooltip
+                                  title={
+                                    project?.active
+                                      ? `Copy to ${date.add(1, 'day').format('ddd DD/MM')}`
+                                      : 'Inactive project: cannot be copied'
+                                  }
+                                >
                                   <span>
                                     <IconButton
                                       size="small"
                                       aria-label={`Copy ${entry.hours} hours, ${entry.activity}: ${projectLabel(entry.projectId)}, ${dateKey} to next day`}
+                                      disabled={!project?.active}
                                       onClick={() => cloneToNextDay([entry])}
                                       sx={{ width: 28, height: 28, border: 0, bgcolor: 'transparent' }}
                                     >
@@ -965,6 +1020,8 @@ export default function TimeTrackerApp() {
           )}
         </Stack>
       </Container>
+
+      <AppFooter onReseed={reseedEntries} />
 
       {entryDialog && (
         <EntryDialog

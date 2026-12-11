@@ -442,4 +442,24 @@ export const inputsCustomizations: Components<Theme> = {
       }),
     },
   },
+  // Outlined inputs hide the notch, so floating labels would overlap neighbouring content.
+  // Keep labels in normal flow above their field instead.
+  MuiInputLabel: {
+    defaultProps: {
+      shrink: true,
+    },
+    styleOverrides: {
+      root: {
+        '&&&': {
+          position: 'relative',
+          transform: 'none',
+          maxWidth: '100%',
+          marginBottom: 4,
+          lineHeight: 1.4,
+          whiteSpace: 'normal',
+          pointerEvents: 'auto',
+        },
+      },
+    },
+  },
 };

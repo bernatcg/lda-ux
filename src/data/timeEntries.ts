@@ -349,6 +349,10 @@ export function getLastActiveProjectId(entries: TimeEntry[], date: string): stri
   return latestBefore(entries.filter((entry) => active.has(entry.projectId)), `${date}~`)?.projectId ?? '';
 }
 
+export function isProjectActive(projectId: string): boolean {
+  return projects.some((project) => project.id === projectId && project.active);
+}
+
 export function projectLabel(projectId: string): string {
   const project = projects.find((item) => item.id === projectId);
   return project ? `${project.name} (${project.customer})` : 'Unknown project';
